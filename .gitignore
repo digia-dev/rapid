@@ -1,0 +1,18 @@
+# Dependencies & build output
+node_modules/
+.next/
+*.tsbuildinfo
+
+# Local env (pakai .env.example sebagai template)
+.env
+.env.local
+.env*.local
+!*.env.example
+
+# Database lokal (sudah di-ignore juga di be/.gitignore)
+be/prisma/dev.db
+be/prisma/dev.db-journal
+
+# Artefak tooling
+.playwright-mcp/
+*.log

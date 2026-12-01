@@ -1,0 +1,495 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id
+  name      String
+  email     String   @unique
+  password  String
+  role      String   @default("Staff")
+  branchId  String?
+  phone     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  branch      Branch?          @relation(fields: [branchId], references: [id])
+  tasks       Task[]           @relation("TaskAssignee")
+  createdTasks Task[]          @relation("TaskCreator")
+  workOrders  WorkOrder[]      @relation("WorkOrderCreator")
+  surveys     Survey[]         @relation("SurveySurveyor")
+  approvals   Approval[]       @relation("ApprovalRequester")
+  decisions   ApprovalStep[]   @relation("ApprovalDecider")
+  documents   Document[]       @relation("DocumentCreator")
+  activities  Activity[]
+  assignments AssetAssignment[] @relation("AssignmentUser")
+  services    ProjectService[] @relation("ServicePIC")
+  comments    Comment[]
+  tickets     Ticket[]
+  notifications Notification[]
+  aiLogs      AiLog[]         @relation("AiLogUser")
+}
+
+model Branch {
+  id       String  @id
+  name     String
+  city     String
+  address  String?
+  province String?
+  status   String  @default("Active")
+
+  users      User[]
+  projects   Project[]
+  workOrders WorkOrder[]
+  surveys    Survey[]
+  customers  Customer[]
+  assets     Asset[]
+}
+
+model Product {
+  id       String    @id
+  name     String
+  services Service[]
+}
+
+model Service {
+  id          String  @id
+  productId   String
+  name        String
+  description String
+  bandwidth   String
+  status      String  @default("Active")
+  price       Int?
+  sla         String?
+
+  product   Product          @relation(fields: [productId], references: [id])
+  instances ProjectService[]
+}
+
+model Customer {
+  id         String   @id
+  /// CID — kunci bisnis pelanggan. Satu CID = satu pelanggan; project dipisah per site.
+  customerId String   @unique
+  name       String
+  alias      String?
+  site       String?
+  status     String   @default("Active")
+  branchId   String?
+  industry   String?
+  note       String?
+  npwp       String?
+  picName    String?
+  picPhone   String?
+  createdAt  DateTime @default(now())
+
+  branch          Branch?          @relation(fields: [branchId], references: [id])
+  projectServices ProjectService[]
+  projects        Project[]
+}
+
+model Project {
+  id          String    @id
+  code        String    @unique
+  name        String
+  customerId  String
+  site        String
+  branchId    String?
+  managerId   String?
+  status      String    @default("draft")
+  priority    String    @default("Medium")
+  stage       String    @default("Request Received")
+  progress    Int       @default(0)
+  startDate   DateTime  @default(now())
+  dueDate     DateTime?
+  completedAt DateTime?
+  description String?
+  createdAt   DateTime  @default(now())
+
+  customer     Customer         @relation(fields: [customerId], references: [id])
+  branch       Branch?          @relation(fields: [branchId], references: [id])
+  services     ProjectService[]
+  workOrders   WorkOrder[]
+  surveys      Survey[]
+  documents    Document[]
+  tasks        Task[]
+  activities   Activity[]
+  assets       Asset[]
+  events       ProjectEvent[]
+  tickets      Ticket[]
+  approvals    Approval[]
+}
+
+model ProjectService {
+  id           String  @id
+  projectId    String
+  customerId   String
+  cid          String
+  sid          String  @unique
+  serviceId    String
+  productId    String?
+  serviceName  String
+  capacity     String?
+  xcId         String?
+  serviceGroup String?
+  vlan         String?
+  router       String?
+  bgpNeighbor  String?
+  asn          String?
+  status       String  @default("Active")
+  picId        String?
+  note         String?
+
+  project  Project  @relation(fields: [projectId], references: [id])
+  customer Customer @relation(fields: [customerId], references: [id])
+  service  Service  @relation(fields: [serviceId], references: [id])
+  pic      User?    @relation("ServicePIC", fields: [picId], references: [id])
+  workOrders WorkOrder[]
+}
+
+model Status {
+  id          String @id
+  name        String
+  color       String
+  description String?
+  sort        Int    @default(0)
+
+  workOrders WorkOrder[]
+}
+
+model Team {
+  id          String @id
+  name        String
+  description String?
+
+  tasks Task[]
+}
+
+model WorkOrder {
+  id                  String   @id
+  number              String   @unique
+  projectId           String
+  serviceId           String?
+  branchId            String?
+  creatorId           String?
+  contactDate         DateTime
+  /// Tenggat waktu work order yang diisi saat WO dibuat; dasar perhitungan "terlambat".
+  dueDate             DateTime?
+  category            String
+  serviceName         String
+  serviceType         String?
+  capacity            String?
+  installationAddress String?
+  picName             String?
+  phone               String?
+  statusId            String
+  vendorCode          String?
+  vendorId            String?
+  activeDate          String?
+  notes               String?
+  textWo              String?
+  textJson            String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  project   Project         @relation(fields: [projectId], references: [id])
+  service   ProjectService? @relation(fields: [serviceId], references: [id])
+  branch    Branch?         @relation(fields: [branchId], references: [id])
+  creator   User?           @relation("WorkOrderCreator", fields: [creatorId], references: [id])
+  status    Status          @relation(fields: [statusId], references: [id])
+  vendor    Vendor?         @relation(fields: [vendorId], references: [id])
+  tasks     Task[]
+  documents Document[]
+  surveys   Survey[]
+  assets    Asset[]
+  approvals Approval[]
+  comments  Comment[]
+  assignments AssetAssignment[]
+}
+
+model Task {
+  id          String    @id
+  number      String?
+  workOrderId String
+  projectId   String
+  teamId      String
+  parentId    String?
+  title       String
+  description String?
+  assigneeId  String?
+  creatorId   String?
+  status      String    @default("todo")
+  priority    String    @default("Medium")
+  contactDate DateTime?
+  dueDate     DateTime?
+  evidence    String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  workOrder   WorkOrder    @relation(fields: [workOrderId], references: [id])
+  project     Project      @relation(fields: [projectId], references: [id])
+  parent      Task?        @relation("Subtask", fields: [parentId], references: [id])
+  subtasks    Task[]       @relation("Subtask")
+  team        Team         @relation(fields: [teamId], references: [id])
+  assignee    User?        @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  creator     User?        @relation("TaskCreator", fields: [creatorId], references: [id])
+  comments    Comment[]
+  attachments Attachment[]
+  checklist   ChecklistItem[]
+}
+
+model ChecklistItem {
+  id        String   @id
+  taskId    String
+  text      String
+  done      Boolean  @default(false)
+  sort      Int      @default(0)
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id])
+}
+
+model ProjectEvent {
+  id        String   @id
+  title     String
+  type      String
+  projectId String?
+  date      DateTime
+  time      String?
+  who       String?
+  createdAt DateTime @default(now())
+
+  project Project? @relation(fields: [projectId], references: [id])
+}
+
+model Ticket {
+  id        String   @id
+  title     String
+  projectId String?
+  severity  String   @default("Medium")
+  status    String   @default("open")
+  reporterId String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project  Project? @relation(fields: [projectId], references: [id])
+  reporter User?    @relation(fields: [reporterId], references: [id])
+}
+
+model Comment {
+  id          String   @id
+  taskId      String?
+  workOrderId String?
+  authorId    String
+  body        String
+  createdAt   DateTime @default(now())
+
+  task      Task?      @relation(fields: [taskId], references: [id])
+  workOrder WorkOrder? @relation(fields: [workOrderId], references: [id])
+  author    User       @relation(fields: [authorId], references: [id])
+}
+
+model Attachment {
+  id        String   @id
+  taskId    String
+  name      String
+  url       String?
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id])
+}
+
+model Survey {
+  id             String   @id
+  number         String   @unique
+  workOrderId    String?
+  projectId      String
+  branchId       String?
+  surveyorId     String?
+  date           DateTime
+  status         String   @default("draft")
+  observations   String?
+  distance       String?
+  core           String?
+  rx             String?
+  los            String?
+  recommendation String?
+  constraint     String?
+  note           String?
+  createdAt      DateTime @default(now())
+
+  workOrder WorkOrder? @relation(fields: [workOrderId], references: [id])
+  project   Project    @relation(fields: [projectId], references: [id])
+  branch    Branch?    @relation(fields: [branchId], references: [id])
+  surveyor  User?      @relation("SurveySurveyor", fields: [surveyorId], references: [id])
+}
+
+model Document {
+  id          String   @id
+  number      String   @unique
+  type        String
+  projectId   String
+  workOrderId String?
+  status      String   @default("draft")
+  version     Int      @default(1)
+  creatorId   String?
+  date        DateTime @default(now())
+  note        String?
+  dataJson    String?
+  createdAt   DateTime @default(now())
+
+  project   Project    @relation(fields: [projectId], references: [id])
+  workOrder WorkOrder? @relation(fields: [workOrderId], references: [id])
+  creator   User?      @relation("DocumentCreator", fields: [creatorId], references: [id])
+}
+
+model Approval {
+  id          String   @id
+  kind        String
+  ref         String
+  title       String
+  projectId   String?
+  workOrderId String?
+  requesterId String?
+  date        DateTime @default(now())
+  status      String   @default("pending")
+  reason      String?
+  metaJson    String?
+
+  requester User?          @relation("ApprovalRequester", fields: [requesterId], references: [id])
+  project   Project?       @relation(fields: [projectId], references: [id])
+  workOrder WorkOrder?     @relation(fields: [workOrderId], references: [id])
+  steps     ApprovalStep[]
+}
+
+model ApprovalStep {
+  id         String    @id
+  approvalId String
+  name       String
+  status     String    @default("pending")
+  deciderId  String?
+  decidedAt  DateTime?
+
+  approval Approval @relation(fields: [approvalId], references: [id])
+  decider  User?    @relation("ApprovalDecider", fields: [deciderId], references: [id])
+}
+
+model Vendor {
+  id       String  @id
+  code     String  @unique
+  name     String
+  category String
+  contact  String?
+  email    String?
+  phone    String?
+  status   String  @default("Active")
+
+  workOrders WorkOrder[]
+}
+
+model Asset {
+  id          String    @id
+  code        String    @unique
+  name        String
+  category    String
+  brand       String?
+  model       String?
+  serial      String?
+  branchId    String?
+  location    String?
+  condition   String?
+  status      String    @default("available")
+  value       Int?
+  workOrderId String?
+  projectId   String?
+  acquiredAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  branch      Branch?         @relation(fields: [branchId], references: [id])
+  workOrder   WorkOrder?      @relation(fields: [workOrderId], references: [id])
+  project     Project?        @relation(fields: [projectId], references: [id])
+  assignments AssetAssignment[]
+}
+
+model AssetAssignment {
+  id          String   @id
+  assetId     String
+  userId      String?
+  workOrderId String?
+  note        String?
+  date        DateTime @default(now())
+  status      String   @default("active")
+
+  asset     Asset      @relation(fields: [assetId], references: [id])
+  user      User?      @relation("AssignmentUser", fields: [userId], references: [id])
+  workOrder WorkOrder? @relation(fields: [workOrderId], references: [id])
+}
+
+model Activity {
+  id        String   @id
+  userId    String
+  projectId String?
+  action    String
+  detail    String
+  createdAt DateTime @default(now())
+
+  user    User     @relation(fields: [userId], references: [id])
+  project Project? @relation(fields: [projectId], references: [id])
+}
+
+model Setting {
+  key   String @id
+  value String
+}
+
+/// Kotak masuk notifikasi (item 15). userId null = notifikasi lintas user (broadcast role).
+model Notification {
+  id        String   @id
+  userId    String?
+  kind      String
+  title     String
+  body      String?
+  refType   String?
+  refId     String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([userId, read])
+}
+
+/// Jejak sinkronisasi spreadsheet/AppScript (item 21–25).
+model SyncLog {
+  id         String   @id
+  entity     String
+  direction  String
+  status     String
+  applied    Int      @default(0)
+  skipped    Int      @default(0)
+  conflicts  Int      @default(0)
+  message    String?
+  userId     String?
+  createdAt  DateTime @default(now())
+
+  @@index([entity, createdAt])
+}
+
+/// Riwayat pertanyaan Asisten AI + aksi yang dijalankan (item 26–28).
+model AiLog {
+  id         String   @id
+  userId     String
+  question   String
+  intent     String?
+  toolsJson  String?
+  changedIds String?
+  createdAt  DateTime @default(now())
+
+  user User @relation("AiLogUser", fields: [userId], references: [id])
+
+  @@index([userId, createdAt])
+}

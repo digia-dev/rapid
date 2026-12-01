@@ -1,0 +1,144 @@
+/**
+ * Code.gs — contoh Apps Script untuk sinkronisasi MDP ⇄ Google Spreadsheet.
+ * FILE CONTOH, TIDAK DIJALANKAN OLEH SERVER. Salin isi ke ekstensi Apps Script
+ * pada spreadsheet, lalu isi `SCRIPT_PROPS` di bawah (Project Settings → Script properties):
+ *
+ *   MDP_BASE_URL = https://<host-backend-anda>       (dev: http://localhost:4000 tidak bisa diakses dari Google)
+ *   MDP_TOKEN    = <token sesi mdp_session>          (dibuat: POST /api/auth/login)
+ *   MDP_ENTITY   = work_order | task | document | customer | asset | vendor
+ *
+ * Alur:
+ *  - menu "MDP → Tarik data"       → GET  /api/integrations/sheets/export?entity=…
+ *  - edit sel                      → onEdit menandai baris `pending` di kolom __status
+ *  - menu "MDP → Kirim perubahan"  → POST /api/integrations/sheets/import  (idempoten, konflik dikembalikan)
+ *  - menu "MDP → Pasang jadwal"    → trigger tiap 15 menit memanggil `syncAll`
+ *  - kunci API TIDAK disimpan di sheet; hanya di Script Properties.
+ */
+
+var SHEET_NAME = 'MDP';
+var META_COLS = ['__id', '__syncedAt', '__status'];
+
+function props_() {
+  var p = PropertiesService.getScriptProperties();
+  var base = p.getProperty('MDP_BASE_URL');
+  var token = p.getProperty('MDP_TOKEN');
+  var entity = p.getProperty('MDP_ENTITY') || 'work_order';
+  if (!base || !token) throw new Error('Isi MDP_BASE_URL dan MDP_TOKEN di Script Properties.');
+  return { base: base.replace(/\/$/, ''), token: token, entity: entity };
+}
+
+function api_(method, path, body) {
+  var cfg = props_();
+  var res = UrlFetchApp.fetch(cfg.base + path, {
+    method: method,
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + cfg.token },
+    payload: body ? JSON.stringify(body) : undefined,
+    muteHttpExceptions: true,
+  });
+  var text = res.getContentText();
+  var json;
+  try { json = JSON.parse(text); } catch (e) { json = { error: text }; }
+  if (res.getResponseCode() >= 400) throw new Error((json && json.error) || 'HTTP ' + res.getResponseCode());
+  return json;
+}
+
+function onOpen() {
+  SpreadsheetApp.getUi()
+    .createMenu('MDP')
+    .addItem('Tarik data', 'pullData')
+    .addItem('Kirim perubahan', 'pushChanges')
+    .addItem('Pasang jadwal 15 menit', 'installTrigger')
+    .addToUi();
+}
+
+/** GET export → tulis header + baris ke sheet. */
+function pullData() {
+  var cfg = props_();
+  var data = api_('GET', '/api/integrations/sheets/export?entity=' + encodeURIComponent(cfg.entity));
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName(SHEET_NAME) || ss.insertSheet(SHEET_NAME);
+  sheet.clearContents();
+
+  var columns = data.columns || [];
+  sheet.getRange(1, 1, 1, columns.length).setValues([columns]).setFontWeight('bold');
+  var rows = (data.rows || []).map(function (row) {
+    return columns.map(function (col) {
+      var v = row[col];
+      return v === null || v === undefined ? '' : v;
+    });
+  });
+  if (rows.length) sheet.getRange(2, 1, rows.length, columns.length).setValues(rows);
+  sheet.setFrozenRows(1);
+  SpreadsheetApp.getActive().toast(rows.length + ' baris ' + data.entity + ' ditarik.', 'MDP', 5);
+}
+
+/** Kolom __syncedAt/__status tidak boleh diedit manual; kolom __id wajib ada. */
+function onEdit(e) {
+  if (!e || !e.range) return;
+  var sheet = e.range.getSheet();
+  if (sheet.getName() !== SHEET_NAME) return;
+  var header = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var col = e.range.getColumn();
+  var editedCol = header[col - 1];
+  if (editedCol === '__id' || editedCol === '__syncedAt') {
+    e.range.setNote('Kolom ' + editedCol + ' dikelola server — jangan diubah manual.');
+    return;
+  }
+  var statusCol = header.indexOf('__status') + 1;
+  if (statusCol > 0 && e.range.getRow() > 1) {
+    sheet.getRange(e.range.getRow(), statusCol).setValue('pending');
+  }
+}
+
+/** Kirim seluruh baris (server menimbang konflik lewat __syncedAt). */
+function pushChanges() {
+  var cfg = props_();
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
+  if (!sheet) throw new Error('Sheet ' + SHEET_NAME + ' belum ada. Jalankan "Tarik data" dulu.');
+  var values = sheet.getDataRange().getValues();
+  var header = values.shift() || [];
+  var rows = values
+    .filter(function (row) { return row[header.indexOf('__id')]; })
+    .map(function (row) {
+      var obj = {};
+      header.forEach(function (key, i) { if (key) obj[key] = row[i] === '' ? null : row[i]; });
+      return obj;
+    });
+  if (!rows.length) return;
+
+  var result = api_('POST', '/api/integrations/sheets/import', { entity: cfg.entity, rows: rows });
+  markStatuses_(sheet, header, result.conflicts || []);
+  SpreadsheetApp.getActive().toast(
+    'Diterapkan ' + result.applied + ' · dilewati ' + result.skipped + ' · konflik ' + (result.conflicts || []).length,
+    'MDP',
+    8,
+  );
+  if ((result.conflicts || []).length) pullData();
+}
+
+function markStatuses_(sheet, header, conflicts) {
+  var idCol = header.indexOf('__id') + 1;
+  var statusCol = header.indexOf('__status') + 1;
+  if (idCol < 1 || statusCol < 1) return;
+  var ids = sheet.getRange(2, idCol, Math.max(1, sheet.getLastRow() - 1), 1).getValues();
+  var conflictIds = {};
+  conflicts.forEach(function (c) { conflictIds[c.id] = c.reason || 'conflict'; });
+  var statuses = ids.map(function (r) { return [conflictIds[r[0]] || 'synced']; });
+  sheet.getRange(2, statusCol, statuses.length, 1).setValues(statuses);
+}
+
+/** Trigger 15 menit: tarik lalu kirim (dua arah, konflik dilaporkan, tidak menimpa diam-diam). */
+function syncAll() {
+  pullData();
+  pushChanges();
+  api_('GET', '/api/integrations/sheets/log?size=5'); // sekadar membuktikan sesi & endpoint log aktif
+}
+
+function installTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'syncAll') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('syncAll').timeBased().everyMinutes(15).create();
+  SpreadsheetApp.getActive().toast('Trigger syncAll tiap 15 menit dipasang.', 'MDP', 5);
+}

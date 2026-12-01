@@ -1,0 +1,26 @@
+{
+  "name": "mdp-fe",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MDP — Management Data Project · Rapid Network (frontend)",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "apexcharts": "^4.7.0",
+    "lucide-react": "0.468.0",
+    "next": "15.5.29",
+    "react": "19.1.1",
+    "react-apexcharts": "^1.7.0",
+    "react-dom": "19.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "@types/react": "19.0.2",
+    "@types/react-dom": "19.0.2",
+    "typescript": "5.7.2"
+  }
+}
